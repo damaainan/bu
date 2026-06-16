@@ -7,6 +7,7 @@ from .formatter import Formatter
 from .analyzer import GuaAnalyzer
 from .config import Config
 from .history import History
+from .interpreter import generate_interpretation, get_domain_advice_summary
 
 # 朱熹《易学启蒙》解卦规则：根据变爻数量决定参考内容
 # 爻位名称映射（索引 0~5 对应初爻到上爻）
@@ -104,6 +105,9 @@ def parse_args():
     parser.add_argument("-m", "--manual", action="store_true", help="启用手动分堆模式 (交互式输入)")
     parser.add_argument("-v", "--verbose", action="store_true", help="详细模式：显示每一步蓍草的变化过程")
     parser.add_argument("-q", "--question", type=str, help="本次占卜所问之事")
+    parser.add_argument("-s", "--random-source", type=str,
+                        choices=["system", "secrets", "manual"],
+                        help="随机源类型 (system=伪随机, secrets=系统熵源真随机, manual=手动分堆)")
     return parser.parse_args()
 
 def main():
@@ -131,9 +135,14 @@ def main():
         print(f"问：{args.question}\n")
     
     # 2. 执行演算 (十八变过程)
-    # 若指定了 --manual 参数，则强制使用 manual 随机源
+    # 优先级: -m(--manual) > -s(--random-source) > 配置文件 > 默认 system
     random_source = config.get("random.source", "system")
-    source = "manual" if args.manual else random_source
+    if args.random_source:
+        source = args.random_source
+    elif args.manual:
+        source = "manual"
+    else:
+        source = random_source
     ben_yao, bian_yao, moving_pos, process = perform_divination(source)
     
     # 3. 在数据库中查询演算结果 (本卦和之卦的数据)
@@ -147,17 +156,16 @@ def main():
     pang_data = db.lookup(pang_lines)
     
     # 4. 格式化并打印卦象结果
-    # 打印本卦
-    print(formatter.format_hexagram(ben_yao, ben_data['name'], "本卦"))
-    
+    # 打印本卦（带着色卦符）
+    print(formatter.format_hexagram(ben_yao, ben_data['name'], "本卦", ben_data['symbol']))
+
     # 打印互卦和旁通卦（紧凑显示）
     print(f"\n{formatter.format_extra_gua(hu_data['name'], hu_data['symbol'], '【互卦】')} | "
           f"{formatter.format_extra_gua(pang_data['name'], pang_data['symbol'], '【旁通】')}")
-    
+
     # 如果有变爻（动爻），打印之卦（变卦）
     if moving_pos:
-        print("\n" + " " * 15 + "→")
-        print(formatter.format_hexagram(bian_yao, bian_data['name'], "之卦"))
+        print(f"\n{formatter.format_hexagram(bian_yao, bian_data['name'], '之卦', bian_data['symbol'])}")
         
     # 如果开启了详细模式，打印详细演算步骤
     if args.verbose:
@@ -166,11 +174,15 @@ def main():
     # 5. 输出解卦参考信息
     print("\n" + "-" * 40)
     
-    # 深度意向分析 (象、数、理)
-    interpretation = GuaAnalyzer.get_interpretation(ben_yao, moving_pos)
-    if interpretation:
-        print(formatter.format_analysis(interpretation))
-        print("-" * 40)
+    # 深度意象与文化解读 (问题感知的全面解释)
+    # 生成融合意象、白话解释、领域建议的综合解读
+    full_interpretation = generate_interpretation(
+        ben_yao=ben_yao,
+        bian_yao=bian_yao,
+        moving_pos=moving_pos,
+        question=args.question or ""
+    )
+    print(formatter.format_full_interpretation(full_interpretation))
 
     # 朱熹七种解卦规则
     result_text = apply_zhu_xi_rules(ben_data, bian_data, ben_yao, bian_yao, moving_pos, formatter)

@@ -2,14 +2,20 @@ from typing import List, Dict, Tuple
 import os
 import sys
 
-# ANSI 终端颜色代码，用于丰富输出效果
+# ANSI 终端颜色代码
 COLORS = {
     "RESET": "\033[0m",
     "BOLD": "\033[1m",
-    "YIN": "\033[36m",    # 青色 (少阴)
-    "YANG": "\033[37m",   # 白色 (少阳)
+    "YIN": "\033[36m",     # 青色 (少阴)
+    "YANG": "\033[37m",    # 白色 (少阳)
     "OLD_YIN": "\033[33m", # 黄色 (老阴)
-    "OLD_YANG": "\033[31m" # 红色 (老阳)
+    "OLD_YANG": "\033[31m",# 红色 (老阳)
+    "GREEN": "\033[32m",   # 绿色 (吉/得位/得中)
+    "RED": "\033[31m",     # 红色 (凶/失位)
+    "CYAN": "\033[36m",    # 青色 (中性)
+    "YELLOW": "\033[33m",  # 黄色 (警示)
+    "MAGENTA": "\033[35m", # 品红 (卦符)
+    "WHITE": "\033[37m",   # 白色 (默认)
 }
 
 class Formatter:
@@ -53,28 +59,39 @@ class Formatter:
             return "———"
         return "???"
 
-    def format_hexagram(self, yao_list: List[int], name: str = "", label: str = "") -> str:
+    def format_hexagram(self, yao_list: List[int], name: str = "", label: str = "",
+                         symbol: str = "") -> str:
         """
         格式化整个卦象（从下往上绘制）。
         yao_list: 爻的得数列表。
-        name: 卦名。
-        label: 标签（如“本卦”、“之卦”）。
+        name: 卦名（如"乾为天"）。
+        label: 标签（如"本卦"、"之卦"）。
+        symbol: Unicode 卦符（如"䷀"），会被着色并添加左右空格。
         """
         lines = []
-        if name or label:
-            lines.append(f" {name} ({label})" if label else f" {name}")
-        
+        if name:
+            # 有 Unicode 卦符时：着色并左右加空格；无卦符时：普通名称
+            sym_display = ""
+            if symbol:
+                try:
+                    symbol.encode(sys.stdout.encoding or 'utf-8')
+                    sym_display = self._color(f" {symbol} ", "MAGENTA")
+                except (UnicodeEncodeError, AttributeError):
+                    sym_display = f" {symbol} " if symbol else ""
+            name_part = f"{sym_display} {name}" if sym_display else f" {name}"
+            label_part = f" ({label})" if label else ""
+            lines.append(f"{name_part}{label_part}")
+
         # 卦象绘制顺序：从上爻（索引 5）到初爻（索引 0）
         yao_labels = ["初", "二", "三", "四", "五", "上"]
         for i in range(5, -1, -1):
             yao = yao_list[i]
-            symbol = self.get_yao_symbol(yao)
-            # 命名规则：阳爻称“九”，阴爻称“六”
+            sym = self.get_yao_symbol(yao)
+            # 命名规则：阳爻称"九"，阴爻称"六"
             prefix = "九" if yao in [7, 9] else "六"
-            # 特殊位置命名：初爻、上爻在后，二三四五在前
             line_name = f"{yao_labels[i]}{prefix}" if i == 0 or i == 5 else f"{prefix}{yao_labels[i]}"
-            lines.append(f"{symbol.ljust(15)} {line_name}")
-            
+            lines.append(f"  {sym.ljust(12)} {line_name}")
+
         return "\n".join(lines)
 
     def format_process(self, process_steps: List[Dict]) -> str:
@@ -106,13 +123,98 @@ class Formatter:
         return f"\n[ 深度意向分析 ]\n{interpretation}"
 
     def format_extra_gua(self, name: str, symbol: str, label: str) -> str:
-        """
-        格式化展示互卦、旁通卦等。
-        """
-        # 避免在某些终端编码下因 Unicode 卦符报错
+        """格式化展示互卦、旁通卦等，卦符着色。"""
         try:
-            # 尝试编码为当前环境编码，如果失败则不显示 symbol
             symbol.encode(sys.stdout.encoding or 'utf-8')
-            return f"{label}：{symbol} {name}"
+            colored_sym = self._color(symbol, "MAGENTA")
+            return f"{label}：{colored_sym} {name}"
         except (UnicodeEncodeError, AttributeError):
             return f"{label}：{name}"
+
+    def format_full_interpretation(self, interpretation: dict) -> str:
+        """
+        格式化综合解读（意象 + 白话 + 领域建议）。
+        interpretation: generate_interpretation() 返回的结构化字典。
+        """
+        lines = []
+        if not interpretation:
+            return ""
+
+        # ── 1. 上下卦意象 ──
+        upper = interpretation.get("trigram_upper", {})
+        lower = interpretation.get("trigram_lower", {})
+        if upper and lower:
+            lines.append(f"\n[ 卦象构成 ]")
+            lines.append(f"  上卦 {upper.get('name', '?')}：{upper.get('imagery', '')}")
+            lines.append(f"  下卦 {lower.get('name', '?')}：{lower.get('imagery', '')}")
+
+        # ── 2. 意象解读 ──
+        imagery = interpretation.get("imagery", {})
+        if imagery:
+            lines.append(f"\n[ 意象解读 ]")
+            if imagery.get("combined"):
+                lines.append(f"  ▸ 组合意象：{imagery['combined']}")
+            if imagery.get("nature"):
+                lines.append(f"  ▸ 自然之象：{imagery['nature']}")
+            if imagery.get("human_affairs"):
+                lines.append(f"  ▸ 人事之象：{imagery['human_affairs']}")
+            if imagery.get("core_quality"):
+                lines.append(f"  ▸ 核心品质：{imagery['core_quality']}")
+
+        # ── 3. 动爻意象分析（着色状态）──
+        moving = interpretation.get("moving_analysis", [])
+        if moving:
+            lines.append(f"\n[ 动爻详解 ]")
+            for m in moving:
+                parts = [f"  ▸ {m.get('yao_name', '?')}"]
+                # 得位/失位：绿色/红色
+                if m.get("dang_wei"):
+                    dang = self._color(" ✔ 得位", "GREEN")
+                else:
+                    dang = self._color(" ✘ 失位", "RED")
+                # 得中/失中：绿色/红色
+                if m.get("de_zhong"):
+                    zhong = self._color(" ✔ 得中", "GREEN")
+                else:
+                    zhong = self._color(" ✘ 失中", "RED")
+                # 相应/无应：绿色/黄色
+                if m.get("xiang_ying"):
+                    ying = self._color(" ✔ 相应", "GREEN")
+                else:
+                    ying = self._color(" — 无应", "YELLOW")
+                parts.append(f"[{dang}|{zhong}|{ying}]")
+                if m.get("position"):
+                    parts.append(f"　位象：{m['position']}")
+                if m.get("position_advice"):
+                    parts.append(f"　建议：{m['position_advice']}")
+                lines.append(" ".join(parts))
+
+        # ── 4. 本卦之变过程意象 ──
+        if interpretation.get("process_imagery"):
+            lines.append(f"\n[ 变化趋势 ]")
+            lines.append(f"  {interpretation['process_imagery']}")
+
+        # ── 5. 通俗解释 ──
+        if interpretation.get("plain_explanation"):
+            lines.append(f"\n[ 白话解读 ]")
+            lines.append(f"  {interpretation['plain_explanation']}")
+
+        # ── 6. 领域定向建议 ──
+        domain_advice = interpretation.get("domain_advice", {})
+        domain_names = interpretation.get("domain_names", [])
+        if domain_advice and domain_names:
+            lines.append(f"\n[ 领域建议 ]")
+            for domain, advice in domain_advice.items():
+                dname = ""
+                for i, d in enumerate(interpretation.get("domains", [])):
+                    if d == domain and i < len(domain_names):
+                        dname = domain_names[i]
+                        break
+                if not dname:
+                    dname = domain
+                lines.append(f"  【{dname}】{advice}")
+        elif interpretation.get("domains"):
+            lines.append(f"\n[ 领域分类 ]")
+            lines.append(f"  问题未明确分类，以下为通用卦象参考")
+
+        return "\n".join(lines)
